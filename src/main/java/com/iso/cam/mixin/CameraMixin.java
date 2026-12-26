@@ -20,11 +20,11 @@ public abstract class CameraMixin {
     private void isocam$setup(BlockGetter level, Entity entity, boolean detached, boolean mirrored,
                               float partialTick, CallbackInfo ci) {
         if (!IsoCamera.isActive()) return;
-        IsoCamera.updateFrame(entity);
+        IsoCamera.updateFrame(entity, Mth.lerp(partialTick, entity.yo, entity.getY()));
         this.setRotation(IsoCamera.yaw(), IsoCamera.pitch());
         this.setPosition(
                 Mth.lerp(partialTick, entity.xo, entity.getX()),
-                Mth.lerp(partialTick, entity.yo, entity.getY()) + IsoCamera.eyeHeight(),
+                IsoCamera.cameraY(),
                 Mth.lerp(partialTick, entity.zo, entity.getZ()));
     }
 }

@@ -4,6 +4,7 @@ import net.minecraft.Util;
 import net.minecraft.client.Camera;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -46,6 +47,9 @@ public final class IsoCamera {
     private static double cursorX, cursorY;
     private static long lastFrame;
     private static boolean inReach;
+    private static int heldKeys;
+    private static float heldYaw;
+    private static double smoothY;
 
     private IsoCamera() {}
 
@@ -59,7 +63,12 @@ public final class IsoCamera {
 
     /** Direction from the player towards the camera, once any rotation has finished. */
     public static Vec3 towardsCamera() {
-        return Vec3.directionFromRotation(targetPitch, 45F + 90F * quarterTurns).scale(-1);
+        return towardsCamera(0);
+    }
+
+    /** The same, as if the view had been rotated by this many quarter turns. */
+    public static Vec3 towardsCamera(int extraTurns) {
+        return Vec3.directionFromRotation(targetPitch, 45F + 90F * (quarterTurns + extraTurns)).scale(-1);
     }
     public static boolean inReach() { return inReach; }
 
@@ -76,7 +85,29 @@ public final class IsoCamera {
         }
     }
 
-    public static void rotate(int quarters) { quarterTurns += quarters; }
+    public static void rotate(int quarters) {
+        quarterTurns += quarters;
+        heldKeys = 0;
+        SmartRotation.pause();
+    }
+
+    /** Rotates by itself. Keys already held keep walking the same way until they change. */
+    static void autoRotate(int quarters, Input input) {
+        int keys = keysDown(input);
+        if (heldKeys == 0) heldYaw = 45F + 90F * quarterTurns;
+        heldKeys = keys;
+        quarterTurns += quarters;
+    }
+
+    private static int keysDown(Input input) {
+        return (input.up ? 1 : 0) | (input.down ? 2 : 0) | (input.left ? 4 : 0) | (input.right ? 8 : 0);
+    }
+
+    /** The direction that W walks in. */
+    public static float walkYaw(Input input) {
+        if (heldKeys != 0 && keysDown(input) != heldKeys) heldKeys = 0;
+        return heldKeys != 0 ? heldYaw : yaw;
+    }
 
     public static void tilt(int degrees) {
         targetPitch = Mth.clamp(targetPitch + degrees, MIN_PITCH, MAX_PITCH);
@@ -130,7 +161,7 @@ public final class IsoCamera {
     // ---- Camera ----
 
     /** Called once per frame: smooths rotation, zoom and panning. */
-    public static void updateFrame(Entity entity) {
+    public static void updateFrame(Entity entity, double entityY) {
         long now = Util.getMillis();
         float seconds = Math.min(0.1F, (now - lastFrame) / 1000F);
         lastFrame = now;
@@ -140,12 +171,15 @@ public final class IsoCamera {
         yaw += (45F + 90F * quarterTurns - yaw) * fast;
         pitch += (targetPitch - pitch) * fast;
         zoom += (targetZoom - zoom) * fast;
+        // Glide up steps instead of snapping, but don't lag behind teleports or long falls.
+        if (Math.abs(entityY - smoothY) > 3) smoothY = entityY;
+        smoothY += (entityY - smoothY) * fast;
         eyeHeight += (entity.getEyeHeight() - eyeHeight) * fast;
         panX += (cursorNdcX() * halfWidth() * CURSOR_PAN - panX) * slow;
         panY += (cursorNdcY() * zoom * CURSOR_PAN - panY) * slow;
     }
 
-    public static float eyeHeight() { return eyeHeight; }
+    public static double cameraY() { return smoothY + eyeHeight; }
 
     private static float halfWidth() {
         var window = Minecraft.getInstance().getWindow();
@@ -249,7 +283,7 @@ public final class IsoCamera {
         float newYaw = player.getYRot();
         float newPitch;
         if (moving && sprinting && !acting) {
-            newYaw = yaw - (float) Math.toDegrees(Math.atan2(left, forward));
+            newYaw = walkYaw(player.input) - (float) Math.toDegrees(Math.atan2(left, forward));
             newPitch = 0;
         } else {
             Vec3 d = aim.subtract(player.getEyePosition());

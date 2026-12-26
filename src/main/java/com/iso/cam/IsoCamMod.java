@@ -3,6 +3,7 @@ package com.iso.cam;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
@@ -14,6 +15,7 @@ import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 @Mod(value = IsoCamMod.MOD_ID, dist = Dist.CLIENT)
@@ -23,6 +25,7 @@ public class IsoCamMod {
     private static final KeyMapping TOGGLE = key("toggle", GLFW.GLFW_KEY_F7);
     private static final KeyMapping ROTATE_RIGHT = key("rotate_right", GLFW.GLFW_KEY_R);
     private static final KeyMapping ROTATE_LEFT = key("rotate_left", GLFW.GLFW_KEY_Z);
+    private static final KeyMapping SMART_ROTATION = key("smart_rotation", GLFW.GLFW_KEY_N);
     private static final KeyMapping TILT_UP = key("tilt_up", GLFW.GLFW_KEY_UP);
     private static final KeyMapping TILT_DOWN = key("tilt_down", GLFW.GLFW_KEY_DOWN);
     private static final KeyMapping OPEN_NEAREST = key("open_nearest", GLFW.GLFW_KEY_G);
@@ -47,6 +50,7 @@ public class IsoCamMod {
         event.register(TOGGLE);
         event.register(ROTATE_RIGHT);
         event.register(ROTATE_LEFT);
+        event.register(SMART_ROTATION);
         event.register(TILT_UP);
         event.register(TILT_DOWN);
         event.register(OPEN_NEAREST);
@@ -65,6 +69,7 @@ public class IsoCamMod {
         boolean active = IsoCamera.isActive();
         while (ROTATE_RIGHT.consumeClick()) if (active) IsoCamera.rotate(1);
         while (ROTATE_LEFT.consumeClick()) if (active) IsoCamera.rotate(-1);
+        while (SMART_ROTATION.consumeClick()) if (active) SmartRotation.toggle();
         while (TILT_UP.consumeClick()) if (active) IsoCamera.tilt(3);
         while (TILT_DOWN.consumeClick()) if (active) IsoCamera.tilt(-3);
         while (OPEN_NEAREST.consumeClick()) if (active) QuickAccess.open(0);
@@ -75,6 +80,25 @@ public class IsoCamMod {
         IsoCamera.tick();
         IsoCutaway.tick();
         QuickAccess.tick();
+        updateAutoStep();
+    }
+
+    private static LocalPlayer stepPlayer;
+    private static boolean stepSent;
+
+    /** Tells the server when to let us walk straight up blocks. Off while sneaking, so ledges stay safe. */
+    private static void updateAutoStep() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != stepPlayer) { // joined a world, respawned or changed dimension
+            stepPlayer = player;
+            stepSent = false;
+        }
+        if (player == null) return;
+        boolean wanted = IsoCamera.isActive() && !player.input.shiftKeyDown;
+        if (wanted != stepSent && player.connection.hasChannel(AutoStep.Payload.TYPE)) {
+            PacketDistributor.sendToServer(new AutoStep.Payload(wanted));
+            stepSent = wanted;
+        }
     }
 
     /** Alt + scroll zooms. Normal scrolling still changes hotbar slot. */
@@ -89,7 +113,7 @@ public class IsoCamMod {
     private static void onMove(MovementInputUpdateEvent event) {
         if (!IsoCamera.isActive()) return;
         var input = event.getInput();
-        double turn = Math.toRadians(IsoCamera.yaw() - event.getEntity().getYRot());
+        double turn = Math.toRadians(IsoCamera.walkYaw(input) - event.getEntity().getYRot());
         float cos = (float) Math.cos(turn);
         float sin = (float) Math.sin(turn);
         float left = input.leftImpulse;

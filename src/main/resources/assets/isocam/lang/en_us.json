@@ -14,5 +14,8 @@
   "message.isocam.mode.hole_only": "See-through: Hole only",
   "message.isocam.mode.off": "See-through: Off",
   "message.isocam.hole_size": "Hole size: %s",
-  "message.isocam.cut_height": "Hiding blocks from %s above your feet"
+  "message.isocam.cut_height": "Hiding blocks from %s above your feet",
+  "key.isocam.smart_rotation": "Smart rotation on/off",
+  "message.isocam.smart_on": "Smart rotation: On",
+  "message.isocam.smart_off": "Smart rotation: Off"
 }

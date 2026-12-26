@@ -12,6 +12,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +26,9 @@ import net.minecraft.world.phys.Vec3;
  * Slice: deep underground, hides everything above the player so the whole cave is visible.
  */
 public final class IsoCutaway {
+    /** What is between the player and the camera. */
+    public enum Cover { NONE, GROUND, OTHER }
+
     private enum Mode { AUTO, HOLE_ONLY, OFF }
 
     /** Hides these chunks from cutY upwards. */
@@ -117,9 +124,10 @@ public final class IsoCutaway {
         int y = Mth.floor(player.getY() + 0.01);
         if (player.onGround() || player.isInWater() || player.onClimbable() || Math.abs(y - feetY) >= 3) feetY = y;
 
+        boolean turning = IsoCamera.isActive() && SmartRotation.tick(mc, level, player);
         boolean active = IsoCamera.isActive() && mode != Mode.OFF;
         setSlice(mc, level, active && mode == Mode.AUTO ? wantedSlice(level, player) : null);
-        setHole(mc, level, active ? wantedHole(level, player) : null);
+        setHole(mc, level, active ? wantedHole(level, player, turning) : null);
     }
 
     // ---- Cave slice ----
@@ -136,7 +144,7 @@ public final class IsoCutaway {
     }
 
     /** Distance from the player's head up to the highest solid block (trees don't count). */
-    private static int rockAbove(ClientLevel level, LocalPlayer player) {
+    static int rockAbove(ClientLevel level, LocalPlayer player) {
         int x = player.getBlockX();
         int z = player.getBlockZ();
         int head = Mth.floor(player.getEyeY());
@@ -176,10 +184,11 @@ public final class IsoCutaway {
 
     // ---- Pinhole ----
 
-    private static Hole wantedHole(ClientLevel level, LocalPlayer player) {
+    private static Hole wantedHole(ClientLevel level, LocalPlayer player, boolean turning) {
         Vec3 dir = IsoCamera.towardsCamera();
-        coveredTicks = isCovered(level, player, dir) ? coveredTicks + 1 : 0;
-        if (coveredTicks >= 3) holeTimer = 10; // ignore things we only brush past
+        // If the camera is about to swing round to a clear side, don't bother with a hole.
+        coveredTicks = !turning && cover(level, player, dir) != Cover.NONE ? coveredTicks + 1 : 0;
+        if (coveredTicks >= 2) holeTimer = 15; // ignore things we only brush past
         else if (holeTimer > 0) holeTimer--;
         if (holeTimer == 0) return null;
 
@@ -191,16 +200,39 @@ public final class IsoCutaway {
         return new Hole(start, dir, holeRadius, feetY);
     }
 
-    /** Is there a block between the player's head and the camera? */
-    private static boolean isCovered(ClientLevel level, LocalPlayer player, Vec3 dir) {
-        Vec3 from = player.getEyePosition();
+    /** Looks from the player's head and chest towards the camera and reports what is in the way. */
+    static Cover cover(ClientLevel level, LocalPlayer player, Vec3 dir) {
+        Cover head = coverFrom(level, player.getEyePosition(), dir);
+        if (head == Cover.GROUND) return head;
+        Cover chest = coverFrom(level, player.position().add(0, 1, 0), dir);
+        return chest == Cover.NONE ? head : chest;
+    }
+
+    private static Cover coverFrom(ClientLevel level, Vec3 from, Vec3 dir) {
         Vec3 to = from.add(dir.scale(HOLE_LENGTH));
-        return BlockGetter.<Boolean, ClientLevel>traverseBlocks(from, to, level, (world, pos) -> {
+        boolean[] blocked = {false};
+        return BlockGetter.<Cover, ClientLevel>traverseBlocks(from, to, level, (world, pos) -> {
             if (isSliced(pos)) return null;
             BlockState state = world.getBlockState(pos);
-            if (state.isAir() || !(state.canOcclude() || state.is(BlockTags.LEAVES))) return null;
-            return state.getShape(world, pos).clip(from, to, pos) != null ? Boolean.TRUE : null;
-        }, world -> Boolean.FALSE);
+            if (state.isAir() || !blocksView(state)) return null;
+            if (state.getShape(world, pos).clip(from, to, pos) == null) return null;
+            if (isGround(state)) return Cover.GROUND;
+            blocked[0] = true; // keep looking, there may be a hill behind this
+            return null;
+        }, world -> blocked[0] ? Cover.OTHER : Cover.NONE);
+    }
+
+    /** Everything you can see counts (logs, leaves, tall grass...) except glass. */
+    private static boolean blocksView(BlockState state) {
+        return state.getRenderShape() != RenderShape.INVISIBLE
+                && !(state.getBlock() instanceof TransparentBlock)
+                && !(state.getBlock() instanceof IronBarsBlock);
+    }
+
+    private static boolean isGround(BlockState state) {
+        return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.BASE_STONE_OVERWORLD)
+                || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.SNOW) || state.is(BlockTags.NYLIUM)
+                || state.is(BlockTags.BASE_STONE_NETHER) || state.is(Blocks.GRAVEL);
     }
 
     private static void setHole(Minecraft mc, ClientLevel level, Hole next) {
