@@ -23,6 +23,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.neoforged.fml.ModList;
 import org.joml.Matrix4f;
 
 public final class IsoCamera {
@@ -79,6 +80,11 @@ public final class IsoCamera {
             cursorX = mc.getWindow().getScreenWidth() / 2.0;
             cursorY = mc.getWindow().getScreenHeight() / 2.0;
             mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+            if (mc.player != null) {
+                String version = ModList.get().getModContainerById(IsoCamMod.MOD_ID)
+                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse("?");
+                mc.player.displayClientMessage(Component.translatable("message.isocam.enabled", version), true);
+            }
         } else {
             mc.options.setCameraType(CameraType.FIRST_PERSON);
             mc.smartCull = true;
@@ -264,9 +270,8 @@ public final class IsoCamera {
     private static BlockHitResult clipVisible(Level level, LocalPlayer player, Vec3 from, Vec3 to) {
         return BlockGetter.<BlockHitResult, CollisionContext>traverseBlocks(from, to, CollisionContext.of(player),
                 (context, pos) -> {
-                    if (IsoCutaway.isHidden(pos)) return null;
                     BlockState state = level.getBlockState(pos);
-                    if (state.isAir()) return null;
+                    if (state.isAir() || IsoCutaway.isHidden(pos, state)) return null;
                     return level.clipWithInteractionOverride(from, to, pos, state.getShape(level, pos, context), state);
                 },
                 context -> BlockHitResult.miss(to, Direction.UP, BlockPos.containing(to)));

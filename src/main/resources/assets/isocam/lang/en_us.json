@@ -17,5 +17,6 @@
   "message.isocam.cut_height": "Hiding blocks from %s above your feet",
   "key.isocam.smart_rotation": "Smart rotation on/off",
   "message.isocam.smart_on": "Smart rotation: On",
-  "message.isocam.smart_off": "Smart rotation: Off"
+  "message.isocam.smart_off": "Smart rotation: Off",
+  "message.isocam.enabled": "Isometric view on (Iso Cam %s)"
 }

@@ -15,9 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** Hidden blocks are drawn as air. The real world is not changed. */
 @Mixin(RenderChunkRegion.class)
 public abstract class RenderChunkRegionMixin {
-    @Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "getBlockState", at = @At("RETURN"), cancellable = true)
     private void isocam$hideBlock(BlockPos pos, CallbackInfoReturnable<BlockState> cir) {
-        if (IsoCutaway.isHidden(pos)) cir.setReturnValue(Blocks.AIR.defaultBlockState());
+        if (IsoCutaway.isHidden(pos, cir.getReturnValue())) cir.setReturnValue(Blocks.AIR.defaultBlockState());
     }
 
     @Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)

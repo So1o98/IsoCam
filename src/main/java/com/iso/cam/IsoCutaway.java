@@ -13,10 +13,14 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
@@ -55,7 +59,7 @@ public final class IsoCutaway {
 
     private static final int CHUNK_RADIUS = 6;
     private static final double HOLE_LENGTH = 100;
-    /** This much rock (in blocks) above your head counts as "in a cave". */
+    /** This many natural blocks (stone, dirt, sand...) above your head counts as "in a cave". Buildings never do. */
     private static final int CAVE_DEPTH = 12;
 
     // volatile because Minecraft builds chunk graphics on other threads.
@@ -83,6 +87,15 @@ public final class IsoCutaway {
     public static boolean isHidden(BlockPos pos) {
         Hole h = hole;
         return isSliced(pos) || (h != null && h.hides(pos.getX(), pos.getY(), pos.getZ()));
+    }
+
+    /** Same, but doors and tall plants are always shown or hidden whole: the bottom half decides. */
+    public static boolean isHidden(BlockPos pos, BlockState state) {
+        if ((state.getBlock() instanceof DoorBlock || state.getBlock() instanceof DoublePlantBlock)
+                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) {
+            return isHidden(pos.below());
+        }
+        return isHidden(pos);
     }
 
     public static void nextMode() {
@@ -134,13 +147,25 @@ public final class IsoCutaway {
 
     private static Slice wantedSlice(ClientLevel level, LocalPlayer player) {
         // Slightly easier to stay in cave mode than to enter it, so it doesn't flicker.
-        if (rockAbove(level, player) >= (caveTimer > 0 ? CAVE_DEPTH - 4 : CAVE_DEPTH)) caveTimer = 10;
+        if (naturalBlocksAbove(level, player) >= (caveTimer > 0 ? CAVE_DEPTH - 4 : CAVE_DEPTH)) caveTimer = 10;
         else if (caveTimer > 0) caveTimer--;
         if (caveTimer == 0) return null;
         int cx = player.chunkPosition().x;
         int cz = player.chunkPosition().z;
         return new Slice(cx - CHUNK_RADIUS, cz - CHUNK_RADIUS, cx + CHUNK_RADIUS, cz + CHUNK_RADIUS,
                 feetY + sliceHeight);
+    }
+
+    /** Counts only natural ground, so standing in a tall building is not mistaken for a cave. */
+    private static int naturalBlocksAbove(ClientLevel level, LocalPlayer player) {
+        int x = player.getBlockX();
+        int z = player.getBlockZ();
+        int count = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z); y > player.getEyeY(); y--) {
+            if (isGround(level.getBlockState(pos.set(x, y, z)))) count++;
+        }
+        return count;
     }
 
     /** Distance from the player's head up to the highest solid block (trees don't count). */
