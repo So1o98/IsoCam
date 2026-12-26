@@ -185,6 +185,15 @@ public final class IsoCamera {
         panY += (cursorNdcY() * zoom * CURSOR_PAN - panY) * slow;
     }
 
+    /** Where the player's head is on screen. */
+    public static int playerGuiX() {
+        return Math.round(Minecraft.getInstance().getWindow().getGuiScaledWidth() * (1 - panX / halfWidth()) / 2);
+    }
+
+    public static int playerGuiY() {
+        return Math.round(Minecraft.getInstance().getWindow().getGuiScaledHeight() * (1 + panY / zoom) / 2);
+    }
+
     public static double cameraY() { return smoothY + eyeHeight; }
 
     private static float halfWidth() {

@@ -19,10 +19,12 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** Stops you walking off drops of 2 blocks or more, or into lava, and marks those edges in red. Jumping ignores it. */
+/** Stops you walking off drops of 2 blocks or more, or into lava, and marks those edges in red. Keep walking to go over. */
 public final class EdgeGuard {
     /** The biggest drop you can walk off. 1.5 means 1 block is fine and 2 blocks stops you. */
     private static final double MAX_DROP = 1.5;
+    /** How long to keep walking into an edge before you go over it. 20 = 1 second. */
+    private static final int HOLD_TICKS = 20;
     /** How far around the player edges are marked, in blocks. */
     private static final int RADIUS = 10;
 
@@ -31,6 +33,12 @@ public final class EdgeGuard {
 
     private static boolean on = true;
     private static boolean jumped;
+    private static int holdTicks;
+    private static boolean pushing;
+    private static boolean lavaAhead;
+    private static boolean crossing;
+    private static boolean leftGround;
+    private static int crossingTicks;
     private static List<Edge> edges = List.of();
     private static int timer;
 
@@ -55,6 +63,13 @@ public final class EdgeGuard {
         if (player.input.jumping) jumped = true;
         else if (player.onGround()) jumped = false;
 
+        if (crossing) {
+            // Stay out of the way until they have gone over and landed, or changed their mind.
+            if (!player.onGround()) leftGround = true;
+            else if (leftGround || ++crossingTicks > 15 || wish(player) == Vec3.ZERO) crossing = false;
+            if (crossing) return move;
+        }
+
         if (jumped || move.y > 0 || player.getAbilities().flying || player.isFallFlying() || player.noPhysics
                 || player.isInWater() || player.isInLava() || player.onClimbable()) return move;
 
@@ -73,8 +88,60 @@ public final class EdgeGuard {
             x = shrink(x);
             z = shrink(z);
         }
-        return x == move.x && z == move.z ? move : new Vec3(x, move.y, z);
+        boolean blockedX = x != move.x;
+        boolean blockedZ = z != move.z;
+        if (!blockedX && !blockedZ) return move;
+
+        // Are they walking into the edge, or just drifting along it?
+        Vec3 wish = wish(player);
+        boolean intoX = blockedX && wish.x * move.x > 0 && Math.abs(wish.x) > 0.3;
+        boolean intoZ = blockedZ && wish.z * move.z > 0 && Math.abs(wish.z) > 0.3;
+        if (!intoX && !intoZ) return new Vec3(x, move.y, z);
+
+        pushing = true;
+        lavaAhead = isLavaAhead(player, wish);
+        if (!lavaAhead && ++holdTicks >= HOLD_TICKS) {
+            crossing = true;
+            leftGround = false;
+            crossingTicks = 0;
+            holdTicks = 0;
+            pushing = false;
+            return move;
+        }
+        // Stand still at the line instead of sliding along it.
+        return new Vec3(blockedX ? x : 0, move.y, blockedZ ? z : 0);
     }
+
+    /** The direction the movement keys are asking for, length 1, or Vec3.ZERO if none are held. */
+    private static Vec3 wish(LocalPlayer player) {
+        double left = player.input.leftImpulse;
+        double forward = player.input.forwardImpulse;
+        if (left * left + forward * forward < 0.0001) return Vec3.ZERO;
+        double yaw = Math.toRadians(player.getYRot());
+        return new Vec3(left * Math.cos(yaw) - forward * Math.sin(yaw), 0,
+                forward * Math.cos(yaw) + left * Math.sin(yaw)).normalize();
+    }
+
+    /** Is lava the first thing below the spot just past the edge? */
+    private static boolean isLavaAhead(LocalPlayer player, Vec3 wish) {
+        Level level = player.level();
+        int x = Mth.floor(player.getX() + wish.x * 0.8);
+        int z = Mth.floor(player.getZ() + wish.z * 0.8);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = Mth.floor(player.getY() + 0.01); y >= level.getMinBuildHeight(); y--) {
+            pos.set(x, y, z);
+            if (level.getFluidState(pos).is(FluidTags.LAVA)) return true;
+            if (!level.getFluidState(pos).isEmpty()) return false;
+            if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return false;
+        }
+        return false;
+    }
+
+    /** For the icon: true while the player is held at an edge. */
+    public static boolean isHolding() { return holdTicks > 0 || lavaAhead; }
+    public static boolean isLavaAhead() { return lavaAhead; }
+    /** 1 when the countdown starts, 0 when the player goes over. */
+    public static float timeLeft() { return 1F - holdTicks / (float) HOLD_TICKS; }
 
     private static double shrink(double d) {
         return Math.abs(d) <= 0.05 ? 0 : d - Math.signum(d) * 0.05;
@@ -145,6 +212,12 @@ public final class EdgeGuard {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
+        // Letting go of the key (or turning away) resets the countdown.
+        if (!pushing) {
+            holdTicks = 0;
+            lavaAhead = false;
+        }
+        pushing = false;
         if (!on || !IsoCamera.isActive() || player == null || player.getAbilities().flying) {
             edges = List.of();
             timer = 0;
