@@ -1,54 +1,97 @@
 package com.iso.cam;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Locale;
+import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
-/** Hides roofs and rock above the player so you can see indoors and in caves. */
+/**
+ * Lets you see the player when blocks are in the way.
+ * Hole: a round tunnel from the camera to the player, used whenever the player is covered.
+ * Slice: deep underground, hides everything above the player so the whole cave is visible.
+ */
 public final class IsoCutaway {
-    private enum Mode { AUTO, ON, OFF }
+    private enum Mode { AUTO, HOLE_ONLY, OFF }
 
-    /** The hidden area: these chunks, from cutY upwards. */
-    private record Region(int minX, int minZ, int maxX, int maxZ, int cutY) {
+    /** Hides these chunks from cutY upwards. */
+    private record Slice(int minX, int minZ, int maxX, int maxZ, int cutY) {
         boolean hasChunk(int cx, int cz) {
             return cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ;
         }
+
+        boolean hides(int x, int y, int z) {
+            return y >= cutY && hasChunk(x >> 4, z >> 4);
+        }
     }
 
-    private static final int CHUNK_RADIUS = 5;
+    /** Hides a tunnel starting at the player and running along dir, towards the camera. */
+    private record Hole(Vec3 start, Vec3 dir, double radius, int floorY) {
+        boolean hides(int x, int y, int z) {
+            if (y < floorY) return false; // never remove the ground
+            double dx = x + 0.5 - start.x, dy = y + 0.5 - start.y, dz = z + 0.5 - start.z;
+            double along = dx * dir.x + dy * dir.y + dz * dir.z;
+            if (along < 0.4 || along > HOLE_LENGTH) return false; // beside or behind the player
+            return dx * dx + dy * dy + dz * dz - along * along < radius * radius;
+        }
+    }
+
+    private static final int CHUNK_RADIUS = 6;
+    private static final double HOLE_LENGTH = 100;
+    /** This much rock (in blocks) above your head counts as "in a cave". */
+    private static final int CAVE_DEPTH = 12;
 
     // volatile because Minecraft builds chunk graphics on other threads.
-    private static volatile Region region;
+    private static volatile Slice slice;
+    private static volatile Hole hole;
 
     private static Mode mode = Mode.AUTO;
-    private static int height = 2;
+    private static int sliceHeight = 2;
+    private static double holeRadius = 3.5;
     private static int feetY;
-    private static int roofTimer;
+    private static int caveTimer;
+    private static int coveredTicks, holeTimer;
     private static ClientLevel lastLevel;
 
     private IsoCutaway() {}
 
-    public static boolean isCutting() { return region != null; }
+    public static boolean isSlicing() { return slice != null; }
+    public static int sliceHeight() { return sliceHeight; }
+
+    public static boolean isSliced(BlockPos pos) {
+        Slice s = slice;
+        return s != null && s.hides(pos.getX(), pos.getY(), pos.getZ());
+    }
 
     public static boolean isHidden(BlockPos pos) {
-        Region r = region;
-        return r != null && pos.getY() >= r.cutY && r.hasChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        Hole h = hole;
+        return isSliced(pos) || (h != null && h.hides(pos.getX(), pos.getY(), pos.getZ()));
     }
 
     public static void nextMode() {
         mode = Mode.values()[(mode.ordinal() + 1) % Mode.values().length];
-        say("message.isocam.cutaway." + mode.name().toLowerCase(java.util.Locale.ROOT));
+        say("message.isocam.mode." + mode.name().toLowerCase(Locale.ROOT));
     }
 
-    public static void changeHeight(int by) {
-        height = Mth.clamp(height + by, 1, 12);
-        say("message.isocam.cut_height", height);
+    /** In a cave this moves the cut up or down; otherwise it resizes the hole. */
+    public static void changeSize(int by) {
+        if (isSlicing()) {
+            sliceHeight = Mth.clamp(sliceHeight + by, 1, 12);
+            say("message.isocam.cut_height", sliceHeight);
+        } else {
+            holeRadius = Mth.clamp(holeRadius + by * 0.5, 1.5, 8);
+            say("message.isocam.hole_size", String.valueOf(holeRadius));
+        }
     }
 
     private static void say(String key, Object... args) {
@@ -59,77 +102,140 @@ public final class IsoCutaway {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
+        LocalPlayer player = mc.player;
         if (level != lastLevel) {
             // New world or dimension: everything is redrawn anyway.
             lastLevel = level;
-            region = null;
-            roofTimer = 0;
-            if (mc.player != null) feetY = Mth.floor(mc.player.getY() + 0.01);
+            slice = null;
+            hole = null;
+            caveTimer = coveredTicks = holeTimer = 0;
+            if (player != null) feetY = Mth.floor(player.getY() + 0.01);
         }
-        if (level == null || mc.player == null) return;
+        if (level == null || player == null) return;
 
-        Region next = null;
-        if (IsoCamera.isActive() && wantsCut(level, mc.player)) {
-            int cx = mc.player.chunkPosition().x;
-            int cz = mc.player.chunkPosition().z;
-            next = new Region(cx - CHUNK_RADIUS, cz - CHUNK_RADIUS, cx + CHUNK_RADIUS, cz + CHUNK_RADIUS,
-                    feetY + height);
-        }
-        setRegion(mc, level, next);
-    }
-
-    private static boolean wantsCut(ClientLevel level, LocalPlayer player) {
         // Don't redraw the world every time the player jumps.
         int y = Mth.floor(player.getY() + 0.01);
         if (player.onGround() || player.isInWater() || player.onClimbable() || Math.abs(y - feetY) >= 3) feetY = y;
 
-        if (hasRoof(level, player)) roofTimer = 10;
-        else if (roofTimer > 0) roofTimer--;
-
-        return mode == Mode.ON || (mode == Mode.AUTO && roofTimer > 0);
+        boolean active = IsoCamera.isActive() && mode != Mode.OFF;
+        setSlice(mc, level, active && mode == Mode.AUTO ? wantedSlice(level, player) : null);
+        setHole(mc, level, active ? wantedHole(level, player) : null);
     }
 
-    private static boolean hasRoof(ClientLevel level, LocalPlayer player) {
+    // ---- Cave slice ----
+
+    private static Slice wantedSlice(ClientLevel level, LocalPlayer player) {
+        // Slightly easier to stay in cave mode than to enter it, so it doesn't flicker.
+        if (rockAbove(level, player) >= (caveTimer > 0 ? CAVE_DEPTH - 4 : CAVE_DEPTH)) caveTimer = 10;
+        else if (caveTimer > 0) caveTimer--;
+        if (caveTimer == 0) return null;
+        int cx = player.chunkPosition().x;
+        int cz = player.chunkPosition().z;
+        return new Slice(cx - CHUNK_RADIUS, cz - CHUNK_RADIUS, cx + CHUNK_RADIUS, cz + CHUNK_RADIUS,
+                feetY + sliceHeight);
+    }
+
+    /** Distance from the player's head up to the highest solid block (trees don't count). */
+    private static int rockAbove(ClientLevel level, LocalPlayer player) {
         int x = player.getBlockX();
         int z = player.getBlockZ();
-        int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+        int head = Mth.floor(player.getEyeY());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int y = Mth.floor(player.getEyeY()) + 1; y < top; y++) {
+        for (int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z); y > head; y--) {
             pos.set(x, y, z);
             BlockState state = level.getBlockState(pos);
             if (!state.isAir() && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS)
-                    && !state.getCollisionShape(level, pos).isEmpty()) return true;
+                    && !state.getCollisionShape(level, pos).isEmpty()) return y - head;
         }
-        return false;
+        return 0;
     }
 
-    private static void setRegion(Minecraft mc, ClientLevel level, Region next) {
-        Region old = region;
-        if (java.util.Objects.equals(old, next)) return;
-        region = next;
+    private static void setSlice(Minecraft mc, ClientLevel level, Slice next) {
+        Slice old = slice;
+        if (Objects.equals(old, next)) return;
+        slice = next;
         if (old != null) {
             for (int cx = old.minX; cx <= old.maxX; cx++)
-                for (int cz = old.minZ; cz <= old.maxZ; cz++) redraw(mc, level, old, next, cx, cz);
+                for (int cz = old.minZ; cz <= old.maxZ; cz++) redrawColumn(mc, level, old, next, cx, cz);
         }
         if (next != null) {
             for (int cx = next.minX; cx <= next.maxX; cx++)
                 for (int cz = next.minZ; cz <= next.maxZ; cz++)
-                    if (old == null || !old.hasChunk(cx, cz)) redraw(mc, level, old, next, cx, cz);
+                    if (old == null || !old.hasChunk(cx, cz)) redrawColumn(mc, level, old, next, cx, cz);
         }
     }
 
-    /** Asks Minecraft to rebuild only the 16x16x16 sections whose look has changed. */
-    private static void redraw(Minecraft mc, ClientLevel level, Region old, Region next, int cx, int cz) {
+    private static void redrawColumn(Minecraft mc, ClientLevel level, Slice old, Slice next, int cx, int cz) {
         int a = old != null && old.hasChunk(cx, cz) ? old.cutY : Integer.MAX_VALUE;
         int b = next != null && next.hasChunk(cx, cz) ? next.cutY : Integer.MAX_VALUE;
         if (a == b) return;
         int low = Math.max(level.getMinSection(), (Math.min(a, b) - 1) >> 4);
         int high = Math.min(level.getMaxSection() - 1, Math.max(a, b) >> 4);
-        var chunk = level.getChunk(cx, cz);
-        for (int sy = low; sy <= high; sy++) {
-            if (!chunk.getSection(level.getSectionIndexFromSectionY(sy)).hasOnlyAir()) {
-                mc.levelRenderer.setSectionDirty(cx, sy, cz);
+        for (int sy = low; sy <= high; sy++) redrawSection(mc, level, cx, sy, cz);
+    }
+
+    // ---- Pinhole ----
+
+    private static Hole wantedHole(ClientLevel level, LocalPlayer player) {
+        Vec3 dir = IsoCamera.towardsCamera();
+        coveredTicks = isCovered(level, player, dir) ? coveredTicks + 1 : 0;
+        if (coveredTicks >= 3) holeTimer = 10; // ignore things we only brush past
+        else if (holeTimer > 0) holeTimer--;
+        if (holeTimer == 0) return null;
+
+        // Keep the old hole until the player has really moved, to save redrawing.
+        Vec3 start = new Vec3(player.getX(), feetY + 1, player.getZ());
+        Hole old = hole;
+        if (old != null && old.floorY == feetY && old.radius == holeRadius && old.dir.equals(dir)
+                && old.start.distanceToSqr(start) < 0.75 * 0.75) return old;
+        return new Hole(start, dir, holeRadius, feetY);
+    }
+
+    /** Is there a block between the player's head and the camera? */
+    private static boolean isCovered(ClientLevel level, LocalPlayer player, Vec3 dir) {
+        Vec3 from = player.getEyePosition();
+        Vec3 to = from.add(dir.scale(HOLE_LENGTH));
+        return BlockGetter.<Boolean, ClientLevel>traverseBlocks(from, to, level, (world, pos) -> {
+            if (isSliced(pos)) return null;
+            BlockState state = world.getBlockState(pos);
+            if (state.isAir() || !(state.canOcclude() || state.is(BlockTags.LEAVES))) return null;
+            return state.getShape(world, pos).clip(from, to, pos) != null ? Boolean.TRUE : null;
+        }, world -> Boolean.FALSE);
+    }
+
+    private static void setHole(Minecraft mc, ClientLevel level, Hole next) {
+        Hole old = hole;
+        if (Objects.equals(old, next)) return;
+        hole = next;
+        LongOpenHashSet sections = new LongOpenHashSet();
+        addSections(sections, old);
+        addSections(sections, next);
+        sections.forEach((long key) -> {
+            int sy = SectionPos.y(key);
+            if (sy >= level.getMinSection() && sy < level.getMaxSection()) {
+                redrawSection(mc, level, SectionPos.x(key), sy, SectionPos.z(key));
             }
+        });
+    }
+
+    /** Collects every 16x16x16 section the hole passes through. */
+    private static void addSections(LongOpenHashSet out, Hole h) {
+        if (h == null) return;
+        double reach = h.radius + 4; // covers the 4-block steps below, plus neighbouring faces
+        for (double t = 0; t <= HOLE_LENGTH; t += 4) {
+            Vec3 p = h.start.add(h.dir.scale(t));
+            for (int sx = section(p.x - reach); sx <= section(p.x + reach); sx++)
+                for (int sy = section(p.y - reach); sy <= section(p.y + reach); sy++)
+                    for (int sz = section(p.z - reach); sz <= section(p.z + reach); sz++)
+                        out.add(SectionPos.asLong(sx, sy, sz));
+        }
+    }
+
+    private static int section(double block) { return Mth.floor(block) >> 4; }
+
+    private static void redrawSection(Minecraft mc, ClientLevel level, int sx, int sy, int sz) {
+        if (!level.getChunk(sx, sz).getSection(level.getSectionIndexFromSectionY(sy)).hasOnlyAir()) {
+            mc.levelRenderer.setSectionDirty(sx, sy, sz);
         }
     }
 }

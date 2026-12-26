@@ -21,7 +21,7 @@ public abstract class CameraMixin {
                               float partialTick, CallbackInfo ci) {
         if (!IsoCamera.isActive()) return;
         IsoCamera.updateFrame(entity);
-        this.setRotation(IsoCamera.yaw(), IsoCamera.PITCH);
+        this.setRotation(IsoCamera.yaw(), IsoCamera.pitch());
         this.setPosition(
                 Mth.lerp(partialTick, entity.xo, entity.getX()),
                 Mth.lerp(partialTick, entity.yo, entity.getY()) + IsoCamera.eyeHeight(),

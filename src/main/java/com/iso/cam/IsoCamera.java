@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -25,8 +26,8 @@ import org.joml.Matrix4f;
 
 public final class IsoCamera {
     // ---- Things you can change ----
-    /** Downward tilt. 35.264 is true isometric; 45 looks more from above. */
-    public static final float PITCH = 35.264F;
+    /** Downward tilt in degrees. Smaller = flatter, bigger = more from above. */
+    private static final float START_PITCH = 27F, MIN_PITCH = 20F, MAX_PITCH = 60F;
     /** Zoom = blocks from the middle of the screen to the top. Smaller is closer. */
     private static final float MIN_ZOOM = 4F, MAX_ZOOM = 24F, START_ZOOM = 9F;
     /** How far the view leans towards the cursor. 0 = never moves. */
@@ -38,6 +39,7 @@ public final class IsoCamera {
     private static boolean enabled;
     private static int quarterTurns;
     private static float yaw = 45F;
+    private static float pitch = START_PITCH, targetPitch = START_PITCH;
     private static float zoom = START_ZOOM, targetZoom = START_ZOOM;
     private static float panX, panY;
     private static float eyeHeight = 1.62F;
@@ -53,6 +55,12 @@ public final class IsoCamera {
     }
 
     public static float yaw() { return yaw; }
+    public static float pitch() { return pitch; }
+
+    /** Direction from the player towards the camera, once any rotation has finished. */
+    public static Vec3 towardsCamera() {
+        return Vec3.directionFromRotation(targetPitch, 45F + 90F * quarterTurns).scale(-1);
+    }
     public static boolean inReach() { return inReach; }
 
     public static void toggle() {
@@ -69,6 +77,14 @@ public final class IsoCamera {
     }
 
     public static void rotate(int quarters) { quarterTurns += quarters; }
+
+    public static void tilt(int degrees) {
+        targetPitch = Mth.clamp(targetPitch + degrees, MIN_PITCH, MAX_PITCH);
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null) {
+            player.displayClientMessage(Component.translatable("message.isocam.tilt", Math.round(targetPitch)), true);
+        }
+    }
 
     public static void zoom(double scroll) {
         targetZoom = Mth.clamp(targetZoom * (float) Math.pow(0.88, scroll), MIN_ZOOM, MAX_ZOOM);
@@ -122,6 +138,7 @@ public final class IsoCamera {
         float slow = 1F - (float) Math.exp(-5F * seconds);
 
         yaw += (45F + 90F * quarterTurns - yaw) * fast;
+        pitch += (targetPitch - pitch) * fast;
         zoom += (targetZoom - zoom) * fast;
         eyeHeight += (entity.getEyeHeight() - eyeHeight) * fast;
         panX += (cursorNdcX() * halfWidth() * CURSOR_PAN - panX) * slow;
@@ -138,8 +155,14 @@ public final class IsoCamera {
     /** Flat projection: far things are not drawn smaller. This is what makes it isometric. */
     public static Matrix4f projection() {
         float w = halfWidth();
-        // When cutting away, also drop distant scenery between us and the camera.
-        float near = IsoCutaway.isCutting() ? -50F : -RAY_LENGTH;
+        float near = -RAY_LENGTH;
+        if (IsoCutaway.isSlicing()) {
+            // Also drop distant hills between us and the camera, but keep all the floor that is on screen.
+            double angle = Math.toRadians(pitch);
+            double h = IsoCutaway.sliceHeight();
+            double bottom = zoom * (1 + CURSOR_PAN) + h * Math.cos(angle);
+            near = (float) -(bottom / Math.tan(angle) + h * Math.sin(angle) + 6);
+        }
         return new Matrix4f().setOrtho(panX - w, panX + w, panY - zoom, panY + zoom, near, 400F);
     }
 
@@ -176,7 +199,7 @@ public final class IsoCamera {
         double maxDistance = hitBlock ? from.distanceToSqr(block.getLocation()) : from.distanceToSqr(to);
         AABB area = player.getBoundingBox().inflate(24);
         EntityHitResult entity = ProjectileUtil.getEntityHitResult(player, from, to, area,
-                e -> !e.isSpectator() && e.isPickable() && !IsoCutaway.isHidden(e.blockPosition()),
+                e -> !e.isSpectator() && e.isPickable() && !IsoCutaway.isSliced(e.blockPosition()),
                 maxDistance);
         if (entity != null) aim = entity.getEntity().getBoundingBox().getCenter();
 

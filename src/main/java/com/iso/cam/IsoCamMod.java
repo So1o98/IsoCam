@@ -23,6 +23,8 @@ public class IsoCamMod {
     private static final KeyMapping TOGGLE = key("toggle", GLFW.GLFW_KEY_F7);
     private static final KeyMapping ROTATE_RIGHT = key("rotate_right", GLFW.GLFW_KEY_R);
     private static final KeyMapping ROTATE_LEFT = key("rotate_left", GLFW.GLFW_KEY_Z);
+    private static final KeyMapping TILT_UP = key("tilt_up", GLFW.GLFW_KEY_UP);
+    private static final KeyMapping TILT_DOWN = key("tilt_down", GLFW.GLFW_KEY_DOWN);
     private static final KeyMapping OPEN_NEAREST = key("open_nearest", GLFW.GLFW_KEY_G);
     private static final KeyMapping CUTAWAY = key("cutaway", GLFW.GLFW_KEY_V);
     private static final KeyMapping CUT_UP = key("cut_up", GLFW.GLFW_KEY_PAGE_UP);
@@ -45,6 +47,8 @@ public class IsoCamMod {
         event.register(TOGGLE);
         event.register(ROTATE_RIGHT);
         event.register(ROTATE_LEFT);
+        event.register(TILT_UP);
+        event.register(TILT_DOWN);
         event.register(OPEN_NEAREST);
         event.register(CUTAWAY);
         event.register(CUT_UP);
@@ -61,10 +65,12 @@ public class IsoCamMod {
         boolean active = IsoCamera.isActive();
         while (ROTATE_RIGHT.consumeClick()) if (active) IsoCamera.rotate(1);
         while (ROTATE_LEFT.consumeClick()) if (active) IsoCamera.rotate(-1);
+        while (TILT_UP.consumeClick()) if (active) IsoCamera.tilt(3);
+        while (TILT_DOWN.consumeClick()) if (active) IsoCamera.tilt(-3);
         while (OPEN_NEAREST.consumeClick()) if (active) QuickAccess.open(0);
         while (CUTAWAY.consumeClick()) if (active) IsoCutaway.nextMode();
-        while (CUT_UP.consumeClick()) if (active) IsoCutaway.changeHeight(1);
-        while (CUT_DOWN.consumeClick()) if (active) IsoCutaway.changeHeight(-1);
+        while (CUT_UP.consumeClick()) if (active) IsoCutaway.changeSize(1);
+        while (CUT_DOWN.consumeClick()) if (active) IsoCutaway.changeSize(-1);
 
         IsoCamera.tick();
         IsoCutaway.tick();
