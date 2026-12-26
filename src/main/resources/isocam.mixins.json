@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.iso.cam.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "CameraMixin",
+    "FrustumMixin",
+    "GameRendererMixin",
+    "LevelRendererMixin",
+    "MouseHandlerMixin",
+    "RenderChunkRegionMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

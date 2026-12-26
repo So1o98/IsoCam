@@ -1,0 +1,14 @@
+{
+  "key.categories.isocam": "Iso Cam",
+  "key.isocam.toggle": "Toggle isometric view",
+  "key.isocam.rotate_right": "Rotate view right",
+  "key.isocam.rotate_left": "Rotate view left",
+  "key.isocam.open_nearest": "Open nearest chest/furnace",
+  "key.isocam.cutaway": "Roof hiding mode",
+  "key.isocam.cut_up": "Hide roofs higher up",
+  "key.isocam.cut_down": "Hide roofs lower down",
+  "message.isocam.cutaway.auto": "Roof hiding: Auto",
+  "message.isocam.cutaway.on": "Roof hiding: Always",
+  "message.isocam.cutaway.off": "Roof hiding: Off",
+  "message.isocam.cut_height": "Hiding blocks from %s above your feet"
+}
