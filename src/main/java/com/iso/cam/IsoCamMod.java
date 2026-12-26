@@ -26,6 +26,7 @@ public class IsoCamMod {
     private static final KeyMapping ROTATE_RIGHT = key("rotate_right", GLFW.GLFW_KEY_R);
     private static final KeyMapping ROTATE_LEFT = key("rotate_left", GLFW.GLFW_KEY_Z);
     private static final KeyMapping SMART_ROTATION = key("smart_rotation", GLFW.GLFW_KEY_N);
+    private static final KeyMapping EDGE_GUARD = key("edge_guard", GLFW.GLFW_KEY_J);
     private static final KeyMapping TILT_UP = key("tilt_up", GLFW.GLFW_KEY_UP);
     private static final KeyMapping TILT_DOWN = key("tilt_down", GLFW.GLFW_KEY_DOWN);
     private static final KeyMapping OPEN_NEAREST = key("open_nearest", GLFW.GLFW_KEY_G);
@@ -40,6 +41,7 @@ public class IsoCamMod {
         NeoForge.EVENT_BUS.addListener(IsoCamMod::onScroll);
         NeoForge.EVENT_BUS.addListener(IsoCamMod::onMove);
         NeoForge.EVENT_BUS.addListener(IsoCamMod::onClick);
+        NeoForge.EVENT_BUS.addListener(EdgeGuard::render);
     }
 
     private static KeyMapping key(String name, int defaultKey) {
@@ -51,6 +53,7 @@ public class IsoCamMod {
         event.register(ROTATE_RIGHT);
         event.register(ROTATE_LEFT);
         event.register(SMART_ROTATION);
+        event.register(EDGE_GUARD);
         event.register(TILT_UP);
         event.register(TILT_DOWN);
         event.register(OPEN_NEAREST);
@@ -70,6 +73,7 @@ public class IsoCamMod {
         while (ROTATE_RIGHT.consumeClick()) if (active) IsoCamera.rotate(1);
         while (ROTATE_LEFT.consumeClick()) if (active) IsoCamera.rotate(-1);
         while (SMART_ROTATION.consumeClick()) if (active) SmartRotation.toggle();
+        while (EDGE_GUARD.consumeClick()) if (active) EdgeGuard.toggle();
         while (TILT_UP.consumeClick()) if (active) IsoCamera.tilt(3);
         while (TILT_DOWN.consumeClick()) if (active) IsoCamera.tilt(-3);
         while (OPEN_NEAREST.consumeClick()) if (active) QuickAccess.open(0);
@@ -80,6 +84,7 @@ public class IsoCamMod {
         IsoCamera.tick();
         IsoCutaway.tick();
         QuickAccess.tick();
+        EdgeGuard.tick();
         updateAutoStep();
     }
 

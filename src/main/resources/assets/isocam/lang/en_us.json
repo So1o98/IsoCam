@@ -18,5 +18,8 @@
   "key.isocam.smart_rotation": "Smart rotation on/off",
   "message.isocam.smart_on": "Smart rotation: On",
   "message.isocam.smart_off": "Smart rotation: Off",
-  "message.isocam.enabled": "Isometric view on (Iso Cam %s)"
+  "message.isocam.enabled": "Isometric view on (Iso Cam %s)",
+  "key.isocam.edge_guard": "Edge guard on/off",
+  "message.isocam.edge_on": "Edge guard: On (jump to go over)",
+  "message.isocam.edge_off": "Edge guard: Off"
 }

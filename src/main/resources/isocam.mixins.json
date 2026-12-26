@@ -9,6 +9,7 @@
     "GameRendererMixin",
     "LevelRendererMixin",
     "MouseHandlerMixin",
+    "PlayerMixin",
     "RenderChunkRegionMixin"
   ],
   "injectors": { "defaultRequire": 1 }
