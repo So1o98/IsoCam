@@ -13,15 +13,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** Stops you walking off drops that would hurt, or into lava, and marks those edges in red. Jumping ignores it. */
+/** Stops you walking off drops of 2 blocks or more, or into lava, and marks those edges in red. Jumping ignores it. */
 public final class EdgeGuard {
+    /** The biggest drop you can walk off. 1.5 means 1 block is fine and 2 blocks stops you. */
+    private static final double MAX_DROP = 1.5;
     /** How far around the player edges are marked, in blocks. */
     private static final int RADIUS = 10;
 
@@ -57,10 +58,12 @@ public final class EdgeGuard {
         if (jumped || move.y > 0 || player.getAbilities().flying || player.isFallFlying() || player.noPhysics
                 || player.isInWater() || player.isInLava() || player.onClimbable()) return move;
 
-        double fallen = player.onGround() ? 0 : player.fallDistance;
-        double left = safeFall(player) - fallen;
+        // Between steps on a slope, measure from the ground below rather than from the feet.
+        double toGround = player.onGround() ? 0 : distanceToGround(player);
         // Already falling somewhere dangerous: steering might still save them, so don't interfere.
-        if (left <= 0 || isDanger(player, 0, 0, left)) return move;
+        if (toGround < 0) return move;
+        double left = toGround + MAX_DROP;
+        if (isDanger(player, 0, 0, left)) return move;
 
         double x = move.x;
         double z = move.z;
@@ -77,8 +80,12 @@ public final class EdgeGuard {
         return Math.abs(d) <= 0.05 ? 0 : d - Math.signum(d) * 0.05;
     }
 
-    private static double safeFall(LocalPlayer player) {
-        return player.getAttributeValue(Attributes.SAFE_FALL_DISTANCE);
+    /** How far below the feet the ground is, or -1 if it is further than a normal step. */
+    private static double distanceToGround(LocalPlayer player) {
+        for (double depth = 0.25; depth <= MAX_DROP; depth += 0.25) {
+            if (!player.level().noCollision(player, below(player.getBoundingBox(), depth))) return depth;
+        }
+        return -1;
     }
 
     private static boolean isDanger(LocalPlayer player, double dx, double dz, double safe) {
@@ -120,7 +127,7 @@ public final class EdgeGuard {
         return false;
     }
 
-    /** Falling into water at least two blocks deep doesn't hurt. */
+    /** Water at least two blocks deep is a safe landing. */
     private static boolean landsInWater(Level level, int x, int fromY, int z) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int y = fromY; y >= level.getMinBuildHeight(); y--) {
@@ -147,7 +154,7 @@ public final class EdgeGuard {
         timer = 4;
 
         Level level = player.level();
-        int safe = Mth.floor(safeFall(player));
+        int safe = Mth.floor(MAX_DROP);
         int feet = Mth.floor(player.getY() + 0.01);
         List<Edge> found = new ArrayList<>();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
